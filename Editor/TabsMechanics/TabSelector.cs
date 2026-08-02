@@ -1,12 +1,9 @@
 namespace MaterialLab.Tabs
 {
-	using MaterialLab.Editor;
 	using MaterialLab.UIExtensions;
 
 	using UnityEngine;
-	using UnityEngine.UI;
 	using UnityEngine.UIElements;
-
 
 	public class TabSelector : VisualElement
 	{
@@ -15,11 +12,15 @@ namespace MaterialLab.Tabs
 		private float MinHeight = 35;
 
 		private const float PaddingTop = 4;
+
 		private TabHeaderButton[] _buttons;
+
 		private BaseTab[] _tabs;
+
 		private string _playerPrefsKey;
+
 		private Label _currentTitle;
-		
+
 		public BaseTab ActiveBaseTab { get; private set; }
 
 		public TabSelector(VisualElement content, string playerPrefsKey, params BaseTab[] tabs)
@@ -60,13 +61,12 @@ namespace MaterialLab.Tabs
 				_buttons[i].clicked += () => SelectTabByIndex(index);
 				content.Add(thisTab);
 			}
+
 			Add(tabHeader);
 
 			var selected = PlayerPrefs.GetInt($"{nameof(TabSelector)}{_playerPrefsKey}", -1);
-			if (selected >= 0 && selected < tabs.Length)
-				SelectTabByIndex(selected);
-			else if (tabs.Length > 0)
-				SelectTabByIndex(0);
+			if (selected >= 0 && selected < tabs.Length) SelectTabByIndex(selected);
+			else if (tabs.Length > 0) SelectTabByIndex(0);
 		}
 
 		public int GetActiveTabIndex()
@@ -75,12 +75,14 @@ namespace MaterialLab.Tabs
 			{
 				if (ActiveBaseTab == _tabs[i]) return i;
 			}
+
 			return -1;
 		}
 
 		public void SelectTabByIndex(int index)
 		{
 			if (index < 0 || index >= _tabs.Length) return;
+
 			_currentTitle.text = _tabs[index].Name;
 			ActiveBaseTab = null;
 			for (int i = 0; i < _tabs.Length; i++)
