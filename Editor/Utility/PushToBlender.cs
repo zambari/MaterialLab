@@ -13,67 +13,6 @@ namespace MaterialLab.Editor
 		private const string MenuPath = MaterialLabMenu.MenuPathBase + "Push To Blender";
 		private const string UpdateFbxToolsMenuPath = MaterialLabMenu.MenuPathBase + "Update FBX Tools Script";
 
-		/// <summary>
-		/// Shared list of Blender versions, in preference order.
-		/// </summary>
-		public static readonly string[] BlenderVersions = { "5.2", "5.1", "5.0", "3.6" };
-
-		// Adjust this if Blender is installed in a different location or versioned folder.
-		// Returns the root installation directory (no blender.exe) for a specific Blender version.
-		private static string GetBlenderInstallationRootForVersion(string version)
-		{
-			return Path.Combine(
-				Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-				"Blender Foundation",
-				$"Blender {version}");
-		}
-
-		private static string GetExistingBlenderAddonDirForVersion(string appData, string version)
-		{
-			if (string.IsNullOrEmpty(appData) || string.IsNullOrEmpty(version))
-			{
-				return null;
-			}
-
-			// Blender profile folder naming can vary by install/channel.
-			string[] versionFolderCandidates = { version, $"Blender {version}" };
-			for (int i = 0; i < versionFolderCandidates.Length; i++)
-			{
-				var candidate = Path.Combine(
-					appData,
-					"Blender Foundation",
-					"Blender",
-					versionFolderCandidates[i],
-					"scripts",
-					"addons");
-
-				if (Directory.Exists(candidate))
-				{
-					return candidate;
-				}
-			}
-
-			return null;
-		}
-
-		/// <summary>
-		/// Tries known Blender versions in preference order and returns
-		/// the first existing installation directory, or null if none are found.
-		/// </summary>
-		private static string GetBlenderInstallationDir()
-		{
-			for (int i = 0; i < BlenderVersions.Length; i++)
-			{
-				var installRoot = GetBlenderInstallationRootForVersion(BlenderVersions[i]);
-				if (!string.IsNullOrEmpty(installRoot) && Directory.Exists(installRoot))
-				{
-					return installRoot;
-				}
-			}
-
-			return null;
-		}
-
 		private static bool IsSupportedExtension(string ext)
 		{
 			return string.Equals(ext, ".fbx", StringComparison.OrdinalIgnoreCase) ||
@@ -155,7 +94,8 @@ namespace MaterialLab.Editor
 
 			if (!TryGetBlenderExecutable(out var blenderExe))
 			{
-				UnityEngine.Debug.LogError("PushToBlender: Blender executable not found. Please adjust the search paths.");
+				UnityEngine.Debug.LogError(
+					$"PushToBlender: No Blender installation found. Searched:\n  {DescribeSearchRoots()}");
 				return;
 			}
 
@@ -226,21 +166,22 @@ namespace MaterialLab.Editor
 			}
 		}
 
+		// Newest installed Blender, discovered from disk (see BlenderLocator).
 		private static bool TryGetBlenderExecutable(out string path)
 		{
-			var installDir = GetBlenderInstallationDir();
-			if (!string.IsNullOrEmpty(installDir))
+			if (BlenderLocator.TryGetNewestInstall(out var install))
 			{
-				var exePath = Path.Combine(installDir, "blender.exe");
-				if (File.Exists(exePath))
-				{
-					path = exePath;
-					return true;
-				}
+				path = install.ExecutablePath;
+				return true;
 			}
 
 			path = null;
 			return false;
+		}
+
+		private static string DescribeSearchRoots()
+		{
+			return string.Join("\n  ", BlenderLocator.GetSearchRoots());
 		}
 
 		[MenuItem(UpdateFbxToolsMenuPath)]
@@ -282,48 +223,53 @@ namespace MaterialLab.Editor
 				return;
 			}
 
-		var scriptVersion = BumpAndReadVersion(sourceFullPath);
-
-		var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-		if (string.IsNullOrEmpty(appData))
+		// Every Blender found on disk gets the add-on, so uninstalled versions drop out on their own
+		// and the newest install is always covered.
+		var installs = BlenderLocator.GetInstalls();
+		if (installs.Count == 0)
 		{
-			UnityEngine.Debug.LogError("PushToBlender: Could not resolve %APPDATA% when updating FBX tools script.");
+			UnityEngine.Debug.LogError(
+				$"PushToBlender: No Blender installation found. Searched:\n  {DescribeSearchRoots()}");
 			return;
 		}
 
-		int copiedCount = 0;
-			for (int i = 0; i < BlenderVersions.Length; i++)
-			{
-				var version = BlenderVersions[i];
-				var targetAddonDir = GetExistingBlenderAddonDirForVersion(appData, version);
+		var scriptVersion = BumpAndReadVersion(sourceFullPath);
 
-				if (!Directory.Exists(targetAddonDir))
+		int copiedCount = 0;
+			for (int i = 0; i < installs.Count; i++)
+			{
+				var install = installs[i];
+				var targetAddonDir = BlenderLocator.GetUserAddonDir(install);
+
+				if (string.IsNullOrEmpty(targetAddonDir))
 				{
-					continue;
+					UnityEngine.Debug.LogError(
+						"PushToBlender: Could not resolve %APPDATA% when updating FBX tools script.");
+					return;
 				}
 
 				try
 				{
+					// The profile folder may not exist yet if this Blender has never been launched.
 					Directory.CreateDirectory(targetAddonDir);
 					var targetPath = Path.Combine(targetAddonDir, "fbx_roundtrip.py");
 					File.Copy(sourceFullPath, targetPath, true);
 					copiedCount++;
 
 				UnityEngine.Debug.Log(
-					$"PushToBlender: Updated FBX tools script{scriptVersion} for Blender {version}.\nFrom: {sourceFullPath}\nTo:   {targetPath}");
+					$"PushToBlender: Updated FBX tools script{scriptVersion} for Blender {install.VersionFolder}.\nFrom: {sourceFullPath}\nTo:   {targetPath}");
 				}
 				catch (Exception ex)
 				{
 					UnityEngine.Debug.LogError(
-						$"PushToBlender: Error copying FBX tools script for Blender {version} to '{targetAddonDir}': {ex}");
+						$"PushToBlender: Error copying FBX tools script for Blender {install.VersionFolder} to '{targetAddonDir}': {ex}");
 				}
 			}
 
 		if (copiedCount == 0)
 		{
 			UnityEngine.Debug.LogWarning(
-				"PushToBlender: FBX tools script was not copied to any Blender add-ons directory. " +
-				"Ensure at least one supported Blender version is installed for the current user.");
+				"PushToBlender: FBX tools script was not copied to any Blender add-ons directory.");
 		}
 	}
 
