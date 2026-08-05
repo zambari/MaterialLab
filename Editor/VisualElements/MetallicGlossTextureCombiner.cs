@@ -1,65 +1,41 @@
 namespace MaterialLab.Editor
 {
-	using UnityEditor;
+	using System;
+	using System.Collections.Generic;
 
 	using UnityEngine;
 	using UnityEngine.UIElements;
 
+	/// <summary>
+	/// Builds one packed metallic/gloss map (metallic in RGB, smoothness in alpha) from
+	/// two source textures, and writes it out as a new asset.
+	/// <para>
+	/// Creating the map is all this does. Tweaking an existing packed map, previewing it
+	/// on a mesh, and re-pointing materials belong to <see cref="MetallicEditTab"/> - so
+	/// the only save offered here is "as new", and the source textures are never touched.
+	/// </para>
+	/// </summary>
 	public class MetallicGlossTextureCombiner : VisualElement
 	{
 		private TextureAdjustElement leftAdjust;
 		private TextureAdjustElement rightAdjust;
-		private Texture2D pathSource;
-		private Texture2D lastCombinedResult;
 
-		/// <summary>Build from matcher (2 or 3 textures): metallic + smoothness/roughness.</summary>
+		/// <summary>Build from a matcher over 2-3 selected textures: metallic + smoothness/roughness.</summary>
 		public MetallicGlossTextureCombiner(
 			TextureAssetMatcher matcher,
-			System.Collections.Generic.IList<string> createdFiles,
-			System.Action<Texture2D> onAssetSaved = null,
+			IList<string> createdFiles,
+			Action<Texture2D> onAssetSaved = null,
 			int buttonWidth = 150)
 		{
-			var main = matcher.Main;
-			var metallic = matcher.Metallic;
-			var smoothness = matcher.Smoothness;
-			var roughness = matcher.Roughness;
-			var smoothSource = smoothness ?? roughness;
 			BuildEditor(
-				metallic,
-				smoothSource,
-				metallic,
+				matcher.Metallic,
+				matcher.Smoothness ?? matcher.Roughness,
+				matcher.Metallic,
 				"Metallic (RGB):",
 				"Smoothness (Alpha):",
-				main,
+				matcher.Main,
 				createdFiles,
 				onAssetSaved,
-				null,
-				buttonWidth);
-		}
-
-		/// <summary>Build from two channel textures (e.g. decoded RGB + Alpha from one texture). When onTwoAssetsSaved is set, shows "Save as two assets" button.</summary>
-		public MetallicGlossTextureCombiner(
-			Texture2D leftChannel,
-			Texture2D rightChannel,
-			Texture2D pathSourceForSave,
-			string leftLabel,
-			string rightLabel,
-			Texture2D mainPreview,
-			System.Collections.Generic.IList<string> createdFiles,
-			System.Action<Texture2D> onAssetSaved = null,
-			System.Action<Texture2D, Texture2D> onTwoAssetsSaved = null,
-			int buttonWidth = 150)
-		{
-			BuildEditor(
-				leftChannel,
-				rightChannel,
-				pathSourceForSave,
-				leftLabel,
-				rightLabel,
-				mainPreview,
-				createdFiles,
-				onAssetSaved,
-				onTwoAssetsSaved,
 				buttonWidth);
 		}
 
@@ -70,14 +46,11 @@ namespace MaterialLab.Editor
 			string leftLabel,
 			string rightLabel,
 			Texture2D mainPreview,
-			System.Collections.Generic.IList<string> createdFiles,
-			System.Action<Texture2D> onAssetSaved,
-			System.Action<Texture2D, Texture2D> onTwoAssetsSaved,
+			IList<string> createdFiles,
+			Action<Texture2D> onAssetSaved,
 			int buttonWidth)
 		{
-			pathSource = pathSourceForSave;
-
-			var texturePreviewRow = new VisualElement() { style = { flexDirection = FlexDirection.Row } };
+			var texturePreviewRow = new VisualElement { style = { flexDirection = FlexDirection.Row } };
 			if (mainPreview != null)
 				texturePreviewRow.Add(GetPreviewWithLabel(mainPreview, "Source"));
 			texturePreviewRow.Add(GetPreviewWithLabel(leftTexture, leftLabel));
@@ -96,6 +69,7 @@ namespace MaterialLab.Editor
 				Add(new Label("Error: both channel textures are required."));
 				return;
 			}
+
 			if (leftTexture.width != rightTexture.width || leftTexture.height != rightTexture.height)
 			{
 				Add(new Label("Error: channel textures have different sizes."));
@@ -107,69 +81,31 @@ namespace MaterialLab.Editor
 
 			Texture2D GetCombinedTexture()
 			{
-				var leftSource = leftAdjust?.ProcessedTexture;
-				var rightSource = rightAdjust?.ProcessedTexture;
-				if (leftSource == null || rightSource == null) return null;
+				var rgb = leftAdjust?.ProcessedTexture;
+				var alpha = rightAdjust?.ProcessedTexture;
+				if (swapAlphaColor.value) (rgb, alpha) = (alpha, rgb);
 
-				var leftPixels = leftSource.GetPixels();
-				var rightPixels = rightSource.GetPixels();
-				if (swapAlphaColor.value) (leftPixels, rightPixels) = (rightPixels, leftPixels);
-
-				var result = new Texture2D(leftSource.width, leftSource.height, TextureFormat.RGBA32, false);
-				var resultPixels = new Color[leftPixels.Length];
-				for (int i = 0; i < leftPixels.Length; i++)
-				{
-					var m = leftPixels[i];
-					var g = rightPixels[i];
-					var glossAvg = (g.r + g.g + g.b) / 3f;
-					resultPixels[i] = new Color(m.r, m.g, m.b, glossAvg);
-				}
-				result.SetPixels(resultPixels);
-				result.Apply();
-				return result;
+				return MetallicGlossCompose.Combine(rgb, alpha);
 			}
 
-			var saveRow = new TextureThreeWaySaveRow(createdFiles, onAssetSaved, buttonWidth, "combine");
+			var saveRow = new TextureThreeWaySaveRow(
+				createdFiles,
+				onAssetSaved,
+				buttonWidth,
+				"combine",
+				TextureSaveOptions.SaveAsNew);
 			saveRow.SetContext(
-				pathSource,
+				pathSourceForSave,
 				GetCombinedTexture,
 				() => addTimeStamp.value ? MaterialLabFileUtils.GetTimestampSuffix() : "combined");
 
 			Add(addTimeStamp);
 			Add(swapAlphaColor);
-			// Add(new Button(OnCombine) { text = "Combine (gloss in alpha)", tooltip = "Build combined texture; then use the save buttons below." });
 			Add(saveRow);
-
-			// void OnCombine()
-			// {
-			// 	lastCombinedResult = GetCombinedTexture();
-			// 	if (lastCombinedResult != null)
-			// 	{
-			// 		saveRow.SetContext(
-			// 			pathSource,
-			// 			() => lastCombinedResult,
-			// 			() => addTimeStamp.value ? MaterialLabFileUtils.GetTimestampSuffix() : "combined");
-			// 	}
-			// 	else
-			// 		Debug.LogWarning("[MetallicGlossTextureCombiner] Combine failed. Ensure both textures are readable (enable Read/Write or click Fix in the channel editors above).");
-			// }
-
-			if (onTwoAssetsSaved != null)
-			{
-				Add(new Button(() =>
-				{
-					var leftTex = leftAdjust?.ProcessedTexture;
-					var rightTex = rightAdjust?.ProcessedTexture;
-					if (leftTex == null || rightTex == null) return;
-					var (metallicAsset, smoothnessAsset) = TextureSaveHelper.SaveAsTwoAssets(
-						pathSource, leftTex, rightTex, createdFiles);
-					if (metallicAsset != null && smoothnessAsset != null)
-						onTwoAssetsSaved(metallicAsset, smoothnessAsset);
-				})
-				{
-					text = "Split to two textures (_metallic, _smoothness)",
-				});
-			}
+			Add(
+				new LabelInfo(
+					"The combined map is written to a new asset next to the metallic texture. " +
+					"To tweak it against the mesh afterwards, select it (or the material using it) in the Metallic Edit tab."));
 		}
 
 		private VisualElement GetPreviewWithLabel(Texture2D texture, string label)

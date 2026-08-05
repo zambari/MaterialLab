@@ -7,6 +7,8 @@
 
 ## Material creation
 
+Material creation follows the active render pipeline: Standard for Built-in projects and URP/Lit for URP projects. MaterialLab recognizes both `_MainTex` and URP's `_BaseMap` base-texture conventions.
+
 ![Material creation](Docs-Images/materiallab-material-cration.png)
 
 One-button material creation: select your textures, see roles inferred from filenames, hit **Create new material**. The tool creates a `.mat` next to your primary texture, assigns Main, Metallic, Normal, Height, Occlusion, Emission as the shader supports, and selects the new asset. If you have hundreds of textures and want to try combinations, this can save hours. I’ve been through those hours; this tool is what I brought back from the trip.
@@ -45,7 +47,43 @@ Layout: source preview | controls (sliders, invert, curve) + histogram | result 
 
 - **Texture Combiner** — Metallic + roughness/smoothness → one Unity-style combined map (metallic RGB, smoothness alpha). Select 2–3 textures; roles are inferred; optional timestamp on output, save as new.
 
+The combiner only *creates* maps. It has a single save button — **Combine as new** — and never overwrites a source texture. Once the packed map exists, tweaking it is the Metallic Edit tab's job.
+
 ![Material creation](Docs-Images/materiallab-combiner.gif)
+
+
+## Metallic Edit ##
+
+Takes an **existing** packed metallic/gloss map and lets you tune it against the actual mesh before writing anything.
+
+**Valid input** — any one of:
+- a metallic/gloss texture asset selected in the Project window,
+- a material with a metallic map,
+- a GameObject whose renderer uses such a material.
+
+When more than one is reachable from the selection (a renderer with several materials, say), a **Source** dropdown picks which map to edit.
+
+**Begin live edit** splits the map into its two editable halves — metallic from RGB, smoothness from alpha — each with the usual multiplier/offset/invert/curve controls and histogram. The recombined result is pushed onto the live target continuously, at the reduced preview resolution the adjust controls already work at, on a ~120 ms timer rather than per slider tick. **Push full resolution** processes the real thing once so you can check the result before committing.
+
+**Nothing is written to disk until you commit.** How the preview reaches the target depends on what you selected:
+
+| Target | Mechanism | Can it leak into an asset? |
+| --- | --- | --- |
+| Renderer | `MaterialPropertyBlock` override on that renderer only | No — property blocks are never serialised into the scene |
+| Material | the shared material's slot is set in memory; the material is *not* marked dirty | No — and the preview is dropped before any asset save regardless |
+| Texture asset alone | preview shown in the window only | No live target to affect |
+
+The preview is also dropped automatically on script recompile, entering play mode, scene save and asset save, and reverted when you change selection or leave the tab. Use the **selection lock** toggle to keep an edit alive while clicking around.
+
+**Commit** writes a timestamped copy next to the source (**Save as new**, tracked by Undo File Creation) or overwrites the source (**Save in place**). For material and renderer targets, **Re-point material to the new map** then swaps the material's metallic slot over to the saved asset — that step is the only one that records undo and dirties anything. **Split to two textures** writes the two edited channels out as separate `_metallic` / `_smoothness` assets instead.
+
+### Duplicate material for this renderer (A/B)
+
+Re-pointing edits the material *everything* using it shares. For renderer targets, **Duplicate material for this renderer** copies the material to `<Name>_variant_<timestamp>.mat` and assigns the copy to that renderer slot only. Commit then lands on the copy and the original material is left exactly as it was.
+
+Available both before you start and mid-edit — the copy is property-for-property identical, so an in-progress edit survives the switch with your sliders intact. Once a variant exists the section turns into **Show original / Show variant**, which swaps the renderer between the two. Swapping ends the current edit and turns the live preview off, so what you're comparing is the two materials rather than a preview sitting on top of both.
+
+The variant `.mat` is tracked by **Undo File Creation**, which puts the original material back on the renderer before deleting it.
 
 
 ## Material tab (detail)
@@ -67,7 +105,7 @@ Single-texture operations: choose a texture, use **Locate** to ping it in the Pr
 
 ## Other features at a glance
 
-- **Tabbed window** — Texture Edit, Texture Combiner, Material. Each tab tracks selection independently.
+- **Tabbed window** — Texture Edit, Texture Combiner, Metallic Edit, Material. Each tab tracks selection independently.
 - **Selection lock** — Each tab has a selection-lock toggle (in the base tab). When locked, all `SelectionChanged` callbacks are ignored, so you can use Unity’s selection for something else (e.g. inspecting another asset) without the tab switching context.
 - **Alpha preview** — TexturePreviewElement can show color, alpha, or alpha-normalized with min/max; checkerboard icon in the corner cycles modes. Handy for placing smoothness in alpha.
 - **Make readable** — If a texture isn’t readable, a **Fix** button appears; enabling Read/Write and reimport is explicit, not automatic.
@@ -83,6 +121,8 @@ Single-texture operations: choose a texture, use **Locate** to ping it in the Pr
 - **Save with backup** — Best of both worlds - copies the original to `*_backup_<timestamp>`, then overwrites the original. Lets you keep tweaking and re-saving; the editor keeps an in-memory snapshot of the pre-save texture so your sliders/curves still apply to what you had until you change selection.
 
 Save buttons only appear after you change something (multiplier, offset, invert, curve). **Reset** restores controls to defaults without saving.
+
+Not every tab offers all three. The **Texture Combiner** only ever creates files, so it shows **Combine as new** alone. **Metallic Edit** offers save-as-new and save-in-place, since re-pointing the material makes a new asset just as usable as an overwrite.
 
 ---
 

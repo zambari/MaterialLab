@@ -237,26 +237,20 @@ namespace MaterialLab.Editor
 				return;
 			}
 
-			Texture2D GetTex(string prop)
-			{
-				if (!material.HasProperty(prop)) return null;
-				return material.GetTexture(prop) as Texture2D;
-			}
-
-			var albedo = GetTex("_BaseMap") ?? GetTex("_MainTex");
-			var metallic = GetTex("_MetallicGlossMap") ?? GetTex("_MetallicMap");
-			var normal = GetTex("_BumpMap");
-			var height = GetTex("_ParallaxMap");
-			var occlusion = GetTex("_OcclusionMap");
-			var emission = GetTex("_EmissionMap");
+			var albedo = MaterialShaderConventions.GetTexture(material, TextureRole.Albedo);
+			var metallic = MaterialShaderConventions.GetTexture(material, TextureRole.Metallic);
+			var normal = MaterialShaderConventions.GetTexture(material, TextureRole.Normal);
+			var height = MaterialShaderConventions.GetTexture(material, TextureRole.Height);
+			var occlusion = MaterialShaderConventions.GetTexture(material, TextureRole.Occlusion);
+			var emission = MaterialShaderConventions.GetTexture(material, TextureRole.Emission);
 
 			// Many shaders don't expose roughness/smoothness/specular as separate textures,
 			// so we only assign them when we find explicit maps.
-			Texture2D specular = GetTex("_SpecGlossMap");
+			Texture2D specular = MaterialShaderConventions.GetTexture(material, TextureRole.Specular);
 			Texture2D smoothness = null; // could be derived from metallic alpha etc., but we keep it simple for now.
 			Texture2D roughness = null;
 
-			var main = albedo ?? GetTex("_MainTex") ?? GetTex("_BaseMap");
+			var main = albedo ?? MaterialShaderConventions.GetTexture(material, TextureRole.Main);
 
 			Main = main;
 			Albedo = albedo;

@@ -174,7 +174,7 @@ namespace MaterialLab.Editor
 			var dir = Directory.Exists(primaryPath) ? primaryPath : Path.GetDirectoryName(primaryPath);
 			if (string.IsNullOrEmpty(dir)) dir = "Assets";
 
-			var baseName = MakeSafeFileName(matcher.SuggestedMaterialName);
+			var baseName = MaterialLabFileUtils.MakeSafeFileName(matcher.SuggestedMaterialName);
 			var safeName = addTimestamp
 				? baseName + "_" + MaterialLabFileUtils.GetTimestampSuffix()
 				: baseName;
@@ -188,33 +188,23 @@ namespace MaterialLab.Editor
 				attempt++;
 			}
 
-			var shader = Shader.Find("Standard") ?? Shader.Find("Universal Render Pipeline/Lit");
+			var shader = MaterialShaderConventions.FindProjectLitShader();
 			if (shader == null)
 			{
-				Debug.LogWarning($"[{nameof(MaterialTab)}] Could not find a suitable shader. Using default.");
-				shader = Shader.Find("Standard");
+				Debug.LogError($"[{nameof(MaterialTab)}] Could not find a supported Lit shader.");
+				return null;
 			}
 
 			var material = new Material(shader) { name = safeName };
 
-			AssignTextureIfHasProperty(material, "_MainTex", matcher.Albedo ?? matcher.Main);
-			AssignTextureIfHasProperty(material, "_BaseMap", matcher.Albedo ?? matcher.Main);
-			AssignTextureIfHasProperty(material, "_MetallicGlossMap", matcher.Metallic);
-			AssignTextureIfHasProperty(material, "_MetallicMap", matcher.Metallic);
+			MaterialShaderConventions.SetTexture(material, TextureRole.Albedo, matcher.Albedo ?? matcher.Main);
+			MaterialShaderConventions.SetTexture(material, TextureRole.Metallic, matcher.Metallic);
 
 			EnsureTextureIsImportedAsNormalMap(matcher.Normal);
-			AssignTextureIfHasProperty(material, "_BumpMap", matcher.Normal);
-			AssignTextureIfHasProperty(material, "_ParallaxMap", matcher.Height);
-			AssignTextureIfHasProperty(material, "_OcclusionMap", matcher.Occlusion);
-
-			if (matcher.Emission != null)
-			{
-				if (material.HasProperty("_EmissionMap"))
-				{
-					material.SetTexture("_EmissionMap", matcher.Emission);
-					material.EnableKeyword("_EMISSION");
-				}
-			}
+			MaterialShaderConventions.SetTexture(material, TextureRole.Normal, matcher.Normal);
+			MaterialShaderConventions.SetTexture(material, TextureRole.Height, matcher.Height);
+			MaterialShaderConventions.SetTexture(material, TextureRole.Occlusion, matcher.Occlusion);
+			MaterialShaderConventions.SetTexture(material, TextureRole.Emission, matcher.Emission);
 
 			AssetDatabase.CreateAsset(material, uniquePath);
 			AssetDatabase.SaveAssets();
@@ -222,14 +212,6 @@ namespace MaterialLab.Editor
 
 			EditorGUIUtility.PingObject(material);
 			return material;
-		}
-
-		private static void AssignTextureIfHasProperty(Material material, string propertyName, Texture2D texture)
-		{
-			if (texture == null) return;
-			if (!material.HasProperty(propertyName)) return;
-
-			material.SetTexture(propertyName, texture);
 		}
 
 		private static void EnsureTextureIsImportedAsNormalMap(Texture2D texture)
@@ -246,19 +228,5 @@ namespace MaterialLab.Editor
 			importer.SaveAndReimport();
 		}
 
-		private static string MakeSafeFileName(string name)
-		{
-			var invalid = Path.GetInvalidFileNameChars();
-			var chars = name.ToCharArray();
-			for (int i = 0; i < chars.Length; i++)
-			{
-				if (invalid.Contains(chars[i]))
-				{
-					chars[i] = '_';
-				}
-			}
-
-			return new string(chars);
-		}
 	}
 }

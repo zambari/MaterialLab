@@ -25,10 +25,17 @@ namespace MaterialLab.Editor
 			var textureTab = new TextureEditTab();
 			var materialTab = new MaterialTab();
 			var textureCombinerTab = new TextureCombinerTab();
+			var metallicEditTab = new MetallicEditTab();
 			var content = new VisualElement();
 			content.SetPadding(5);
 			content.style.height = Length.Percent(100);
-			var tabs = new TabSelector(content, nameof(MaterialLabWindow), textureTab, textureCombinerTab, materialTab);
+			var tabs = new TabSelector(
+				content,
+				nameof(MaterialLabWindow),
+				textureTab,
+				textureCombinerTab,
+				metallicEditTab,
+				materialTab);
 			rootVisualElement.Add(tabs);
 			rootVisualElement.Add(content);
 		}

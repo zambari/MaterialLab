@@ -9,7 +9,8 @@ namespace MaterialLab.Editor
 	using UnityEngine.UIElements;
 
 	/// <summary>
-	/// Row of three save buttons: Save as new, Save with backup, Save in place.
+	/// Row of save buttons: Save as new, Save with backup, Save in place.
+	/// Which of the three appear is controlled by <see cref="TextureSaveOptions"/>.
 	/// Buttons are inactive when source or texture-to-save is null.
 	/// </summary>
 	public class TextureThreeWaySaveRow : VisualElement
@@ -31,7 +32,8 @@ namespace MaterialLab.Editor
 			IList<string> createdFiles,
 			Action<Texture2D> onAssetSaved = null,
 			int buttonWidth = 150,
-			string fileOperation = "Save ")
+			string fileOperation = "Save ",
+			TextureSaveOptions options = TextureSaveOptions.All)
 		{
 			this.createdFiles = createdFiles;
 			this.onAssetSaved = onAssetSaved;
@@ -45,13 +47,38 @@ namespace MaterialLab.Editor
 			if (op.Length > 0 && char.IsLower(op[0]))
 				op = char.ToUpper(op[0]) + op.Substring(1);
 
-			saveAsNewButton = new Button(OnSaveAsNew) { text = op + " as new", style = { width = buttonWidth } };
-			saveWithBackupButton = new Button(OnSaveWithBackup) { text = op + " with backup", style = { width = buttonWidth } };
-			saveInPlaceButton = new Button(OnSaveInPlace) { text = op + " in place", style = { width = buttonWidth } };
+			if (options.HasFlag(TextureSaveOptions.SaveAsNew))
+			{
+				saveAsNewButton = new Button(OnSaveAsNew)
+				{
+					text = op + " as new",
+					tooltip = "Write the result to a new asset next to the source. The source is left untouched.",
+					style = { width = buttonWidth }
+				};
+				Add(saveAsNewButton);
+			}
 
-			Add(saveAsNewButton);
-			Add(saveWithBackupButton);
-			Add(saveInPlaceButton);
+			if (options.HasFlag(TextureSaveOptions.SaveWithBackup))
+			{
+				saveWithBackupButton = new Button(OnSaveWithBackup)
+				{
+					text = op + " with backup",
+					tooltip = "Copy the source asset to a timestamped _backup file, then overwrite the source with the result.",
+					style = { width = buttonWidth }
+				};
+				Add(saveWithBackupButton);
+			}
+
+			if (options.HasFlag(TextureSaveOptions.SaveInPlace))
+			{
+				saveInPlaceButton = new Button(OnSaveInPlace)
+				{
+					text = op + " in place",
+					tooltip = "Overwrite the source asset file with the result. No backup is kept.",
+					style = { width = buttonWidth }
+				};
+				Add(saveInPlaceButton);
+			}
 
 			UpdateButtonState();
 		}
@@ -69,9 +96,9 @@ namespace MaterialLab.Editor
 		{
 			var toSave = textureToSaveGetter?.Invoke();
 			var active = sourceTexture != null && toSave != null;
-			saveAsNewButton.SetEnabled(active);
-			saveWithBackupButton.SetEnabled(active);
-			saveInPlaceButton.SetEnabled(active);
+			saveAsNewButton?.SetEnabled(active);
+			saveWithBackupButton?.SetEnabled(active);
+			saveInPlaceButton?.SetEnabled(active);
 		}
 
 		private void OnSaveAsNew()

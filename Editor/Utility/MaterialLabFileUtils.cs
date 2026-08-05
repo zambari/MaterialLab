@@ -13,6 +13,21 @@ namespace MaterialLab.Editor
 			return System.DateTime.Now.ToString("yyyyMMddHHmmss");
 		}
 
+		/// <summary>Replaces characters that cannot appear in a file name with underscores.</summary>
+		public static string MakeSafeFileName(string name)
+		{
+			if (string.IsNullOrEmpty(name)) return name;
+
+			var invalid = Path.GetInvalidFileNameChars();
+			var chars = name.ToCharArray();
+			for (int i = 0; i < chars.Length; i++)
+			{
+				if (System.Array.IndexOf(invalid, chars[i]) >= 0) chars[i] = '_';
+			}
+
+			return new string(chars);
+		}
+
 		/// <summary>
 		/// Returns a path that does not overwrite an existing file.
 		/// Uses Unity-style naming: name.ext, name (1).ext, name (2).ext, ...

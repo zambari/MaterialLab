@@ -60,6 +60,16 @@ namespace MaterialLab.Editor
 
 		private bool suppressUserChangeNotification;
 
+		private readonly bool persistControls;
+
+		/// <summary>
+		/// Preview-resolution result, already recomputed by the last control change.
+		/// Reading it is free, unlike <see cref="ProcessedTexture"/>, which reprocesses
+		/// the full-resolution source on every access - use this for anything that runs
+		/// repeatedly (live preview) and the full-res one only when committing.
+		/// </summary>
+		public Texture2D ProcessedPreviewTexture => _texture_resized;
+
 		public Texture2D ProcessedTexture
 		{
 			get
@@ -245,8 +255,15 @@ namespace MaterialLab.Editor
 			OnTextureChange?.Invoke();
 		}
 
-		public TextureAdjustElement(Texture2D texture, string name)
+		/// <param name="persistControls">
+		/// When true (the default) slider positions are remembered across sessions via
+		/// PlayerPrefs. Views that apply their result to the scene the moment they open
+		/// pass false, so the edit always starts from neutral instead of silently
+		/// re-applying whatever was left over from last time.
+		/// </param>
+		public TextureAdjustElement(Texture2D texture, string name, bool persistControls = true)
 		{
+			this.persistControls = persistControls;
 			this.AddBorder();
 			if (texture == null)
 			{
@@ -311,6 +328,12 @@ namespace MaterialLab.Editor
 		private Slider GetSavedSlider(string id, float lowValue, float highValue, float defaultValue)
 		{
 			var slider = new Slider() { lowValue = lowValue, highValue = highValue };
+			if (!persistControls)
+			{
+				slider.value = defaultValue;
+				return slider;
+			}
+
 			float control1Value = PlayerPrefs.GetFloat(prefPrefix + id, defaultValue);
 			slider.value = control1Value;
 			slider.RegisterValueChangedCallback(x => { PlayerPrefs.SetFloat(prefPrefix + id, x.newValue); });
