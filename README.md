@@ -105,7 +105,8 @@ Single-texture operations: choose a texture, use **Locate** to ping it in the Pr
 
 ## Other features at a glance
 
-- **Tabbed window** — Texture Edit, Texture Combiner, Metallic Edit, Material. Each tab tracks selection independently.
+- **Tabbed window** — Texture Edit, Texture Combiner, Metallic Edit, Material, Blender. Each texture/material tab tracks selection independently.
+- **Blender versions** — The Blender tab lists detected installations, lets you choose which one **Push To Blender** opens, and provides a per-version button for updating the FBX round-trip tools script.
 - **Selection lock** — Each tab has a selection-lock toggle (in the base tab). When locked, all `SelectionChanged` callbacks are ignored, so you can use Unity’s selection for something else (e.g. inspecting another asset) without the tab switching context.
 - **Alpha preview** — TexturePreviewElement can show color, alpha, or alpha-normalized with min/max; checkerboard icon in the corner cycles modes. Handy for placing smoothness in alpha.
 - **Make readable** — If a texture isn’t readable, a **Fix** button appears; enabling Read/Write and reimport is explicit, not automatic.

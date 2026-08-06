@@ -5,6 +5,8 @@ namespace MaterialLab.Editor
 	using System.IO;
 	using System.Text.RegularExpressions;
 
+	using UnityEditor;
+
 	/// <summary>
 	/// Discovers Blender installations on disk instead of relying on a hard-coded version list,
 	/// so installing/uninstalling a Blender release is picked up automatically.
@@ -12,6 +14,8 @@ namespace MaterialLab.Editor
 	/// </summary>
 	public static class BlenderLocator
 	{
+		private const string PreferredExecutableEditorPrefsKey = "MaterialLab.PreferredBlenderExecutable";
+
 		public readonly struct BlenderInstall
 		{
 			public BlenderInstall(Version version, string versionFolder, string installDir, string executablePath)
@@ -76,6 +80,44 @@ namespace MaterialLab.Editor
 
 			install = default;
 			return false;
+		}
+
+		/// <summary>
+		/// Returns the explicitly preferred Blender installation when it is still available.
+		/// If there is no valid preference, the newest detected installation is used.
+		/// </summary>
+		public static bool TryGetPreferredInstall(out BlenderInstall install)
+		{
+			var installs = GetInstalls();
+			var preferredExecutable = EditorPrefs.GetString(PreferredExecutableEditorPrefsKey, string.Empty);
+
+			if (!string.IsNullOrEmpty(preferredExecutable))
+			{
+				for (int i = 0; i < installs.Count; i++)
+				{
+					if (string.Equals(
+						    installs[i].ExecutablePath,
+						    preferredExecutable,
+						    StringComparison.OrdinalIgnoreCase))
+					{
+						install = installs[i];
+						return true;
+					}
+				}
+			}
+
+			return TryGetNewestInstall(out install);
+		}
+
+		/// <summary>Persists the Blender installation used by the Push To Blender menu command.</summary>
+		public static void SetPreferredInstall(BlenderInstall install)
+		{
+			if (!install.IsValid)
+			{
+				throw new ArgumentException("A valid Blender installation is required.", nameof(install));
+			}
+
+			EditorPrefs.SetString(PreferredExecutableEditorPrefsKey, install.ExecutablePath);
 		}
 
 		/// <summary>
