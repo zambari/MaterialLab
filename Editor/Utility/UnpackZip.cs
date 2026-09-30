@@ -471,7 +471,6 @@ namespace MaterialLab.Editor
 
 				if (!string.IsNullOrEmpty(fbxDirOnDisk) && !string.IsNullOrEmpty(fbxDirAsset))
 				{
-					var texturesDirOnDisk = fbxDirOnDisk; // working directory on disk
 					var texturesDirAsset = fbxDirAsset;   // same folder as FBX in the AssetDatabase
 
 					try

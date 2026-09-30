@@ -2,10 +2,9 @@
     "name": "MaterialLab",
     "rootNamespace": "",
     "references": [],
-    "includePlatforms": [],
-    "excludePlatforms": [
-        "Editor"
-    ],
+    "includePlatforms": [
+      "Editor"],
+    "excludePlatforms": [],
     "allowUnsafeCode": false,
     "overrideReferences": false,
     "precompiledReferences": [],
