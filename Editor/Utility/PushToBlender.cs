@@ -24,6 +24,11 @@ namespace MaterialLab.Editor
 		{
 			assetPath = null;
 
+			if (TryGetModelAssetPath(Selection.activeObject, out assetPath))
+			{
+				return true;
+			}
+
 			// Project-window selections are most reliably represented by GUIDs.
 			var selectedGuids = Selection.assetGUIDs;
 			if (selectedGuids != null)
@@ -65,6 +70,16 @@ namespace MaterialLab.Editor
 				return false;
 			}
 
+			if (obj is SkinnedMeshRenderer skin && TryGetMeshAssetPath(skin.sharedMesh, out assetPath))
+			{
+				return true;
+			}
+
+			if (obj is MeshFilter filter && TryGetMeshAssetPath(filter.sharedMesh, out assetPath))
+			{
+				return true;
+			}
+
 			var directPath = AssetDatabase.GetAssetPath(obj);
 			if (IsSupportedModelPath(directPath))
 			{
@@ -83,19 +98,19 @@ namespace MaterialLab.Editor
 				return false;
 			}
 
-			var meshFilters = go.GetComponentsInChildren<MeshFilter>(true);
-			for (int i = 0; i < meshFilters.Length; i++)
+			var skinnedRenderers = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+			for (int i = 0; i < skinnedRenderers.Length; i++)
 			{
-				if (TryGetMeshAssetPath(meshFilters[i].sharedMesh, out assetPath))
+				if (TryGetMeshAssetPath(skinnedRenderers[i].sharedMesh, out assetPath))
 				{
 					return true;
 				}
 			}
 
-			var skinnedRenderers = go.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-			for (int i = 0; i < skinnedRenderers.Length; i++)
+			var meshFilters = go.GetComponentsInChildren<MeshFilter>(true);
+			for (int i = 0; i < meshFilters.Length; i++)
 			{
-				if (TryGetMeshAssetPath(skinnedRenderers[i].sharedMesh, out assetPath))
+				if (TryGetMeshAssetPath(meshFilters[i].sharedMesh, out assetPath))
 				{
 					return true;
 				}

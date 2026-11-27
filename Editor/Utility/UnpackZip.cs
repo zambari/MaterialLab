@@ -63,9 +63,8 @@ namespace MaterialLab.Editor
 
 		private static void HandleZip(string assetPath)
 		{
-			// unpack zip into the current folder.
-			// see if upacked folder contains a sub-directory, if so, move all the files from the inner directory to the outer directory.
-			// run file rename on all the files, replacing all strings from a list above with "", rename the folder also.
+			// Unpack directly into shortened final paths in the current folder.
+			// Validate the single directory chain and sanitized names before writing files.
 			// the end result should be one folder with files, and no subfolders. if anything unexpected happens - log error and abort, do not try to recover.
 			// finally, if all went well, Log 'finished unpacking xx.zip' and remove .zip file from drive
 
@@ -94,116 +93,7 @@ namespace MaterialLab.Editor
 
 				var targetDirFull = Path.Combine(projectRoot, targetDirRelative);
 
-				if (!Directory.Exists(targetDirFull))
-				{
-					Directory.CreateDirectory(targetDirFull);
-				}
-
-				var dirsBefore = new HashSet<string>(Directory.GetDirectories(targetDirFull));
-
-				ZipFile.ExtractToDirectory(zipFullPath, targetDirFull);
-
-				var dirsAfter = new HashSet<string>(Directory.GetDirectories(targetDirFull));
-				dirsAfter.ExceptWith(dirsBefore);
-				var newDirs = dirsAfter.ToArray();
-
-				if (newDirs.Length == 0)
-				{
-					Debug.LogError($"UnpackZip: No new directory created when unpacking {assetPath}. Aborting.");
-					return;
-				}
-
-				if (newDirs.Length > 1)
-				{
-					Debug.LogError(
-						$"UnpackZip: More than one top-level directory created when unpacking {assetPath}. Aborting.");
-					return;
-				}
-
-				var rootDir = newDirs[0];
-
-				// Flatten a single nested directory chain, if present.
-				while (true)
-				{
-					var subDirs = Directory.GetDirectories(rootDir);
-					var filesInRoot = Directory.GetFiles(rootDir);
-
-					if (subDirs.Length != 1 || filesInRoot.Length > 0)
-					{
-						break;
-					}
-
-					var inner = subDirs[0];
-					var innerSubDirs = Directory.GetDirectories(inner);
-					if (innerSubDirs.Length > 0)
-					{
-						Debug.LogError($"UnpackZip: Nested directories found under {inner}. Aborting.");
-						return;
-					}
-
-					var innerFiles = Directory.GetFiles(inner);
-					foreach (var file in innerFiles)
-					{
-						var dest = Path.Combine(rootDir, Path.GetFileName(file));
-						if (File.Exists(dest))
-						{
-							Debug.LogError($"UnpackZip: Destination file already exists: {dest}. Aborting.");
-							return;
-						}
-
-						File.Move(file, dest);
-					}
-
-					Directory.Delete(inner, true);
-				}
-
-				if (Directory.GetDirectories(rootDir).Length > 0)
-				{
-					Debug.LogError($"UnpackZip: {rootDir} still contains subdirectories after flatten. Aborting.");
-					return;
-				}
-
-				// Rename files inside the root directory.
-				foreach (var filePath in Directory.GetFiles(rootDir))
-				{
-					var directory = Path.GetDirectoryName(filePath);
-					var fileName = Path.GetFileName(filePath);
-					var newName = SanitizeName(fileName);
-
-					if (newName == fileName)
-					{
-						continue;
-					}
-
-					var destPath = Path.Combine(directory, newName);
-					if (File.Exists(destPath))
-					{
-						Debug.LogError(
-							$"UnpackZip: Cannot rename {filePath} to {destPath} because destination exists. Aborting.");
-						return;
-					}
-
-					File.Move(filePath, destPath);
-				}
-
-				// Rename the root directory itself.
-				var parentDir = Path.GetDirectoryName(rootDir);
-				var folderName = Path.GetFileName(rootDir);
-				var newFolderName = SanitizeName(folderName);
-
-				if (!string.IsNullOrEmpty(parentDir) && newFolderName != folderName)
-				{
-					var newRootDir = Path.Combine(parentDir, newFolderName);
-					if (Directory.Exists(newRootDir))
-					{
-						Debug.LogError(
-							$"UnpackZip: Cannot rename folder {rootDir} to {newRootDir} because destination exists. Aborting.");
-						return;
-					}
-
-					Directory.Move(rootDir, newRootDir);
-					rootDir = newRootDir;
-				}
+				var rootDir = ExtractSanitizedArchive(zipFullPath, targetDirFull);
 
 				if (k_AutoExtractFbxAssets)
 				{
@@ -228,6 +118,82 @@ namespace MaterialLab.Editor
 			{
 				Debug.LogError($"UnpackZip: Exception while handling {assetPath}: {ex}");
 			}
+		}
+
+		// Choose final, shortened paths before writing: the original archive names may exceed
+		// Windows/Unity path limits even though the sanitized names fit.
+		private static string ExtractSanitizedArchive(string zipFullPath, string targetDirFull)
+		{
+			using var archive = ZipFile.OpenRead(zipFullPath);
+			var files = new Dictionary<string, ZipArchiveEntry>(System.StringComparer.OrdinalIgnoreCase);
+			var directories = new List<string>();
+			string sourceDirectory = null;
+			string rootName = null;
+
+			foreach (var entry in archive.Entries)
+			{
+				var entryPath = entry.FullName.Replace('\\', '/');
+				var isDirectory = entryPath.EndsWith("/");
+				var parts = entryPath.TrimEnd('/').Split('/');
+				if (parts.Any(part => string.IsNullOrWhiteSpace(part) || part == "." || part == ".."
+					|| part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+					|| part.EndsWith(".") || part.EndsWith(" ")))
+				{
+					throw new InvalidDataException($"Unsafe archive entry: {entry.FullName}");
+				}
+
+				if (isDirectory)
+				{
+					directories.Add(entryPath.TrimEnd('/'));
+					continue;
+				}
+
+				if (parts.Length < 2)
+				{
+					throw new InvalidDataException("Expected files inside a single archive directory.");
+				}
+
+				var directory = entryPath.Substring(0, entryPath.LastIndexOf('/'));
+				if (sourceDirectory != null && sourceDirectory != directory)
+				{
+					throw new InvalidDataException("Expected a single directory of files, optionally inside a directory chain.");
+				}
+
+				sourceDirectory = directory;
+				rootName = SanitizeName(parts[0]);
+				var name = SanitizeName(parts[parts.Length - 1]);
+				if (string.IsNullOrWhiteSpace(name) || name == "." || name == ".." || files.ContainsKey(name))
+				{
+					throw new InvalidDataException($"Invalid or duplicate filename after shortening: {entry.FullName}");
+				}
+
+				files.Add(name, entry);
+			}
+
+			if (files.Count == 0 || string.IsNullOrWhiteSpace(rootName) || rootName == "." || rootName == "..")
+			{
+				throw new InvalidDataException("Archive has no files or its shortened directory name is invalid.");
+			}
+
+			if (directories.Any(directory => directory != sourceDirectory
+				&& !sourceDirectory.StartsWith(directory + "/", System.StringComparison.Ordinal)))
+			{
+				throw new InvalidDataException("Archive contains additional directories; cannot flatten safely.");
+			}
+
+			var rootDir = Path.Combine(targetDirFull, rootName);
+			if (Directory.Exists(rootDir) || File.Exists(rootDir))
+			{
+				throw new IOException($"Destination already exists: {rootDir}. Aborting.");
+			}
+
+			Directory.CreateDirectory(rootDir);
+			foreach (var file in files)
+			{
+				file.Value.ExtractToFile(Path.Combine(rootDir, file.Key));
+			}
+
+			return rootDir;
 		}
 
 		private static Material TryCreateMaterialFromUnpackedTextures(string rootDirFullPath)

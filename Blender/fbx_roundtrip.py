@@ -1,7 +1,7 @@
 bl_info = {
     "name": "FBX Roundtrip Tools",
     "author": "ZambAI",
-    "version": (1, 7, 2),
+    "version": (1, 7, 6),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > FBX Tools",
     "description": "Roundtrip + pivot + detach + clean export + bone/vertex group sync",
@@ -389,69 +389,104 @@ class FBX_OT_remove_unused_vgroups(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def _assign_auto_weights(operator, context, parent_type):
-    """
-    Run parent_set with the given ARMATURE_* type to assign auto weights.
-    Expects active object to be the mesh; armature is discovered via modifier.
-    Switches to Object Mode if needed, restores afterwards.
-    """
-    obj = context.active_object
-    if not obj or obj.type != 'MESH':
-        operator.report({'WARNING'}, "Active object must be a mesh.")
-        return {'CANCELLED'}
+def _weld_weight_mesh(mesh):
+    """Return the welded vertex index for each original vertex."""
+    bm = bmesh.new()
+    try:
+        bm.from_mesh(mesh)
+        original = list(bm.verts)
+        targets = bmesh.ops.find_doubles(bm, verts=original, dist=0.00001)["targetmap"]
+        survivors = [targets.get(v, v) for v in original]
+        bmesh.ops.weld_verts(bm, targetmap=targets)
+        bm.verts.index_update()
+        indices = [v.index for v in survivors]
+        bm.to_mesh(mesh)
+        mesh.update()
+        return indices
+    finally:
+        bm.free()
 
+
+def _solve_weights(context, obj, arm_obj, parent_type):
+    # Start with empty groups so stale imported weights cannot mask a failed solve.
+    mesh = obj.data.copy()
+    proxy = None
+    try:
+        proxy = bpy.data.objects.new("FBX weight solve", mesh)
+        context.scene.collection.objects.link(proxy)
+        proxy.matrix_world = obj.matrix_world.copy()
+        proxy.vertex_groups.clear()
+        indices = range(len(mesh.vertices))
+        if parent_type == 'ARMATURE_AUTO':
+            indices = _weld_weight_mesh(mesh)
+        context.view_layer.update()
+        with context.temp_override(active_object=arm_obj, object=arm_obj,
+                                   selected_objects=[proxy, arm_obj],
+                                   selected_editable_objects=[proxy, arm_obj]):
+            result = bpy.ops.object.parent_set(type=parent_type, keep_transform=True)
+        if 'FINISHED' not in result:
+            raise RuntimeError("Blender cancelled the weight solve.")
+
+        names = [group.name for group in proxy.vertex_groups]
+        weights = [[(names[g.group], g.weight) for g in v.groups if g.weight > 0]
+                   for v in mesh.vertices]
+        return [weights[i] for i in indices]
+    finally:
+        if proxy is not None:
+            bpy.data.objects.remove(proxy, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+
+
+def _assign_auto_weights(operator, context, parent_type):
+    obj = context.active_object
     arm_obj = get_armature_for_mesh(obj)
     if arm_obj is None:
-        operator.report({'WARNING'}, "No Armature modifier found on the active mesh.")
+        operator.report({'WARNING'}, "Select a mesh with an Armature modifier.")
         return {'CANCELLED'}
 
-    prev_mode = context.mode
-    if prev_mode != 'OBJECT':
-        bpy.ops.object.mode_set(mode='OBJECT')
-
-    # parent_set needs: children selected, parent (armature) active.
-    prev_active = context.view_layer.objects.active
-    prev_selected = list(context.selected_objects)
-
-    bpy.ops.object.select_all(action='DESELECT')
-    obj.select_set(True)
-    arm_obj.select_set(True)
-    context.view_layer.objects.active = arm_obj
-
-    # keep_transform=True prevents Blender from baking the armature's scale
-    # into the mesh's local transform (common issue with FBX centimeter rigs).
-    bpy.ops.object.parent_set(type=parent_type, keep_transform=True)
-
-    # Restore selection state.
-    bpy.ops.object.select_all(action='DESELECT')
-    for o in prev_selected:
-        try:
-            o.select_set(True)
-        except Exception:
-            pass
+    names = [bone.name for bone in arm_obj.data.bones if bone.use_deform]
+    previous_mode = obj.mode
     try:
-        context.view_layer.objects.active = prev_active
-    except Exception:
-        context.view_layer.objects.active = obj
+        if previous_mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode='OBJECT')
+        weights = _solve_weights(context, obj, arm_obj, parent_type)
+        weighted = {name for vertex in weights for name, _ in vertex}
+        groups = {}
+        created = 0
+        for name in names:
+            group = obj.vertex_groups.get(name)
+            if group is None:
+                group = obj.vertex_groups.new(name=name)
+                created += 1
+            groups[name] = group
+        # Only replace a group's old weights when Blender produced new ones.
+        vertices = list(range(len(obj.data.vertices)))
+        for name in weighted:
+            groups[name].remove(vertices)
+        for index, vertex in enumerate(weights):
+            for name, weight in vertex:
+                groups[name].add([index], weight, 'REPLACE')
+    finally:
+        if previous_mode != 'OBJECT':
+            bpy.ops.object.mode_set(mode=previous_mode)
 
-    if prev_mode == 'EDIT_MESH':
-        bpy.ops.object.mode_set(mode='EDIT')
-    elif prev_mode == 'WEIGHT_PAINT':
-        bpy.ops.object.mode_set(mode='WEIGHT_PAINT')
-
-    label = "heat-map" if parent_type == 'ARMATURE_AUTO' else "envelope"
-    msg = f"Auto weights ({label}) assigned: mesh='{obj.name}', armature='{arm_obj.name}'"
-    operator.report({'INFO'}, msg)
+    missing = [name for name in names if name not in weighted]
+    msg = f"{obj.name}: created {created} groups. Solver weighted {len(weighted)}/{len(names)} deform groups."
+    if missing:
+        msg += " See console for bones without new weights."
+        print("[FBX Tools] No new weights for: " + ", ".join(missing))
+    operator.report({'WARNING'} if missing else {'INFO'}, msg)
     print(f"[FBX Tools] {msg}")
     return {'FINISHED'}
 
 
 class FBX_OT_auto_weights_heatmap(bpy.types.Operator):
     bl_idname = "fbx.auto_weights_heatmap"
+    bl_options = {'REGISTER', 'UNDO'}
     bl_label = "Auto Weights — Heat Map"
     bl_description = (
         "Assign automatic weights using heat-map diffusion (bone proximity + geometry). "
-        "OVERWRITES all existing vertex group weights"
+        "Creates missing deform groups and replaces weights in groups the solver fills"
     )
 
     def invoke(self, context, event):
@@ -463,11 +498,12 @@ class FBX_OT_auto_weights_heatmap(bpy.types.Operator):
 
 class FBX_OT_auto_weights_envelope(bpy.types.Operator):
     bl_idname = "fbx.auto_weights_envelope"
+    bl_options = {'REGISTER', 'UNDO'}
     bl_label = "Auto Weights — Envelopes"
     bl_description = (
         "Assign automatic weights using bone envelope radii. "
         "Faster but less accurate than heat-map. "
-        "OVERWRITES all existing vertex group weights"
+        "Creates missing deform groups and replaces weights in groups the solver fills"
     )
 
     def invoke(self, context, event):
