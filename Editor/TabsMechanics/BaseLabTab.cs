@@ -13,7 +13,7 @@
 	/// </summary>
 	public abstract class BaseLabTab : BaseTab
 	{
-		private FlickToggle lockSelectionToggle;
+		protected FlickToggle lockSelectionToggle;
 
 		protected bool isSelectionLocked => lockSelectionToggle.Value;
 
@@ -30,9 +30,22 @@
 
 		protected virtual void OnSelectionChanged() { }
 
-		protected Label GetHeader(string label)
+		private VisualElement GetHeader(string label)
 		{
-			return new Label(label) { style = { fontSize = 16, paddingBottom = 5 } };
+			var row = new VisualElement() { style = { flexDirection = FlexDirection.Row } };
+			row.Add(new VisualElement() { style = { flexGrow = 1 } });
+			row.Add(
+				new Label(label)
+				{
+					style =
+					{
+						fontSize = 15,
+						paddingBottom = 5,
+						opacity = 0.5f,
+						flexDirection = FlexDirection.RowReverse
+					}
+				});
+			return row;
 		}
 
 		private void OnSelectionChangedInternal()

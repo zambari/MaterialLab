@@ -26,6 +26,7 @@ namespace MaterialLab.Editor
 			var materialTab = new MaterialTab();
 			var textureCombinerTab = new TextureCombinerTab();
 			var metallicEditTab = new MetallicEditTab();
+			var blenderTab = new BlenderTab();
 			var content = new VisualElement();
 			content.SetPadding(5);
 			content.style.height = Length.Percent(100);
@@ -35,7 +36,8 @@ namespace MaterialLab.Editor
 				textureTab,
 				textureCombinerTab,
 				metallicEditTab,
-				materialTab);
+				materialTab,
+				blenderTab);
 			rootVisualElement.Add(tabs);
 			rootVisualElement.Add(content);
 		}
