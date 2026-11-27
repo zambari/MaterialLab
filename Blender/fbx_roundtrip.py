@@ -1,7 +1,7 @@
 bl_info = {
     "name": "FBX Roundtrip Tools",
     "author": "ZambAI",
-    "version": (1, 7, 6),
+    "version": (1, 7, 7),
     "blender": (4, 0, 0),
     "location": "View3D > Sidebar (N) > FBX Tools",
     "description": "Roundtrip + pivot + detach + clean export + bone/vertex group sync",
@@ -115,78 +115,116 @@ def get_vertex_group_lines(obj, vertex_index):
     return lines
 
 
-# -------- Operator 1: Export Back --------
+# -------- Export --------
 
-class FBX_OT_export_back(bpy.types.Operator):
+def get_edit_fbx_path(path):
+    base, ext = os.path.splitext(path)
+    return (base if base.lower().endswith("_edit") else base + "_edit") + ext
+
+
+class FbxExportConfirmation:
+    """Capture the destination before asking to replace an existing file."""
+
+    def get_export_path(self, context):
+        return get_source_fbx_path(context)
+
+    def invoke(self, context, event):
+        self._export_path = self.get_export_path(context)
+        if not self._export_path:
+            self.report({'WARNING'}, "No FBX import found")
+            return {'CANCELLED'}
+        if os.path.exists(self._export_path):
+            return context.window_manager.invoke_props_dialog(self, width=480)
+        return self.execute(context)
+
+    def draw(self, context):
+        layout = self.layout
+        layout.label(text="Replace existing FBX file?", icon='ERROR')
+        layout.label(text=os.path.basename(self._export_path), icon='FILE')
+        layout.label(text=os.path.dirname(self._export_path))
+        layout.label(text="The file's current contents will be overwritten.")
+
+
+class FBX_OT_export_back(FbxExportConfirmation, bpy.types.Operator):
     bl_idname = "fbx.export_back"
-    bl_label = "Export Back to Source FBX"
+    bl_label = "Export to Current FBX"
+    bl_description = (
+        "Overwrite the current FBX using standard export settings. "
+        "After Save to _edit, this targets the saved _edit file. Confirms before replacing a file"
+    )
 
     def execute(self, context):
-        path = get_source_fbx_path(context)
-
+        path = getattr(self, "_export_path", None) or self.get_export_path(context)
         if not path:
             self.report({'WARNING'}, "No FBX import found")
             return {'CANCELLED'}
 
-        bpy.ops.export_scene.fbx(filepath=path, use_selection=False)
+        result = bpy.ops.export_scene.fbx(filepath=path, use_selection=False)
+        if 'FINISHED' not in result:
+            return {'CANCELLED'}
         self.report({'INFO'}, f"Exported to: {path}")
         return {'FINISHED'}
 
 
-# -------- Operator 2: Clean Export (overwrite) --------
-
-class FBX_OT_clean_export(bpy.types.Operator):
+class FBX_OT_clean_export(FbxExportConfirmation, bpy.types.Operator):
     bl_idname = "fbx.clean_export"
-    bl_label = "Clean Export (Overwrite)"
-    bl_description = "Overwrite FBX without embedded textures"
+    bl_label = "Overwrite Current FBX"
+    bl_description = (
+        "Overwrite the current FBX without embedded textures. "
+        "After Save to _edit, this targets the saved _edit file. Confirms before replacing a file"
+    )
 
     def execute(self, context):
-        path = get_source_fbx_path(context)
-
+        path = getattr(self, "_export_path", None) or self.get_export_path(context)
         if not path:
             self.report({'WARNING'}, "No FBX import found")
             return {'CANCELLED'}
 
         process_textures(path)
-
-        bpy.ops.export_scene.fbx(
+        result = bpy.ops.export_scene.fbx(
             filepath=path,
             use_selection=False,
             path_mode='RELATIVE',
             embed_textures=False
         )
-
+        if 'FINISHED' not in result:
+            return {'CANCELLED'}
         self.report({'INFO'}, f"Clean exported: {path}")
         return {'FINISHED'}
 
 
-# -------- Operator 3: Clean Export (_edit) --------
-
-class FBX_OT_clean_export_edit(bpy.types.Operator):
+class FBX_OT_clean_export_edit(FbxExportConfirmation, bpy.types.Operator):
     bl_idname = "fbx.clean_export_edit"
-    bl_label = "Clean Export (_edit)"
-    bl_description = "Export FBX as *_edit.fbx without embedded textures"
+    bl_label = "Save to _edit"
+    bl_description = (
+        "Save without embedded textures as *_edit.fbx and make it the current FBX "
+        "for subsequent exports. Reuses the _edit filename if already current; "
+        "confirms before replacing an existing file"
+    )
+
+    def get_export_path(self, context):
+        path = get_source_fbx_path(context)
+        return get_edit_fbx_path(path) if path else None
 
     def execute(self, context):
-        path = get_source_fbx_path(context)
-
-        if not path:
+        new_path = getattr(self, "_export_path", None) or self.get_export_path(context)
+        if not new_path:
             self.report({'WARNING'}, "No FBX import found")
             return {'CANCELLED'}
 
-        base, ext = os.path.splitext(path)
-        new_path = base + "_edit" + ext
-
-        process_textures(path)
-
-        bpy.ops.export_scene.fbx(
+        process_textures(new_path)
+        result = bpy.ops.export_scene.fbx(
             filepath=new_path,
             use_selection=False,
             path_mode='RELATIVE',
             embed_textures=False
         )
+        if 'FINISHED' not in result:
+            return {'CANCELLED'}
 
-        self.report({'INFO'}, f"Exported: {new_path}")
+        # Switch only after a successful save; all export actions read this path.
+        context.scene[FBX_SOURCE_SCENE_PROP] = new_path
+        self.report({'INFO'}, f"Saved; current FBX: {new_path}")
         return {'FINISHED'}
 
 
@@ -833,6 +871,11 @@ class FBX_PT_tools_panel(bpy.types.Panel):
         col = layout.column(align=True)
 
         col.label(text=f"FBX Roundtrip Tools v{ADDON_VERSION_STR}")
+        path = get_source_fbx_path(context)
+        target = col.box()
+        target.label(text="Current FBX:")
+        target.label(text=os.path.basename(path) if path else "No FBX loaded", icon='FILE')
+        target.label(text="Overwrite uses this file.")
         col.label(text="Roundtrip:")
         col.operator("fbx.export_back", icon='EXPORT')
 
@@ -841,6 +884,8 @@ class FBX_PT_tools_panel(bpy.types.Panel):
         col.label(text="Export:")
         col.operator("fbx.clean_export", icon='FILE_TICK')
         col.operator("fbx.clean_export_edit", icon='FILE_NEW')
+        if path:
+            col.label(text=f"_edit: {os.path.basename(get_edit_fbx_path(path))}")
 
         col.separator()
         col.label(text="Pivot:")
